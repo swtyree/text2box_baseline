@@ -26,7 +26,15 @@ def _parse_symmetry_discrete(value: Any) -> list[tuple[np.ndarray, np.ndarray]]:
     if value is None:
         return out
 
-    arr = np.array(value, dtype=np.float64)
+    try:
+        if isinstance(value, np.ndarray) and value.dtype == object:
+            # Parquet round-trip stores each 4×4 matrix as a flat (16,) sub-array inside
+            # an object-dtype wrapper; np.array(..., dtype=float64) can't broadcast that.
+            arr = np.stack([np.asarray(v, dtype=np.float64).reshape(-1) for v in value])
+        else:
+            arr = np.array(value, dtype=np.float64)
+    except (TypeError, ValueError):
+        return out
     if arr.size == 0:
         return out
 

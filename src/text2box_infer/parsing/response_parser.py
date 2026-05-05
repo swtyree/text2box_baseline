@@ -132,7 +132,12 @@ def _coerce_detection(item: Any) -> IntermediateDetection | None:
         size_mm = [float(box_3d[3]), float(box_3d[4]), float(box_3d[5])]
     confidence = _coerce_number(item.get("confidence") or item.get("score"))
 
-    if bbox_2d is None and corners is None and corners_cam_xyz is None and box_3d is None:
+    center_2d = _coerce_point_2d(item.get("object_center_2d_norm_1000"))
+    object_radius = _coerce_positive_scalar(item.get("object_radius"))
+    object_distance = _coerce_positive_scalar(item.get("object_distance"))
+
+    has_3d_sphere = center_2d is not None and object_radius is not None and object_distance is not None
+    if bbox_2d is None and corners is None and corners_cam_xyz is None and box_3d is None and not has_3d_sphere:
         return None
 
     return IntermediateDetection(
@@ -143,6 +148,9 @@ def _coerce_detection(item: Any) -> IntermediateDetection | None:
         bbox_3d_corners_cam_xyz_mm=corners_cam_xyz,
         box_3d_cam_xyz_size_rpy_mm_deg=box_3d,
         confidence=confidence,
+        object_center_2d_norm_1000=center_2d,
+        object_radius=object_radius,
+        object_distance=object_distance,
     )
 
 
@@ -240,6 +248,21 @@ def _coerce_bbox(value: Any) -> list[float] | None:
     if not all(_is_number(v) for v in value):
         return None
     return [float(v) for v in value]
+
+
+def _coerce_point_2d(value: Any) -> list[float] | None:
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    if not all(_is_number(v) for v in value):
+        return None
+    return [float(v) for v in value]
+
+
+def _coerce_positive_scalar(value: Any) -> float | None:
+    if not _is_number(value):
+        return None
+    f = float(value)
+    return f if f > 0.0 else None
 
 
 def _coerce_corners(value: Any) -> list[list[float]] | None:

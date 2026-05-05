@@ -71,6 +71,46 @@ def _empty_row(annotation_id: int, query_id: int, instance_id: int, bbox_2d: lis
     }
 
 
+_CUBOID_SIGNS = (
+    (-1, -1, +1), (+1, -1, +1), (+1, +1, +1), (-1, +1, +1),
+    (-1, -1, -1), (+1, -1, -1), (+1, +1, -1), (-1, +1, -1),
+)
+
+
+def _sphere_to_cube_corners_cam_xyz_mm(
+    center_2d_norm_1000: list[float],
+    object_radius_m: float,
+    object_distance_m: float,
+    intrinsics: list[float],
+    width: int,
+    height: int,
+) -> tuple[list[list[float]], list[float]] | None:
+    """Unproject a predicted 2D center + distance into a camera-space cube.
+
+    Returns (corners_cam_xyz_mm, size_mm) where the cube has side 2*radius,
+    identity rotation (axes aligned with camera frame), and center at the
+    unprojected 3D point.
+    """
+    fx, fy, cx, cy = intrinsics
+    y_norm, x_norm = center_2d_norm_1000
+    u_px = x_norm / 1000.0 * width
+    v_px = y_norm / 1000.0 * height
+
+    dx = (u_px - cx) / fx
+    dy = (v_px - cy) / fy
+    norm = (dx * dx + dy * dy + 1.0) ** 0.5
+    distance_mm = object_distance_m * 1000.0
+    t = [dx / norm * distance_mm, dy / norm * distance_mm, 1.0 / norm * distance_mm]
+
+    r_mm = object_radius_m * 1000.0
+    corners = [
+        [t[0] + s[0] * r_mm, t[1] + s[1] * r_mm, t[2] + s[2] * r_mm]
+        for s in _CUBOID_SIGNS
+    ]
+    size_mm = [2.0 * r_mm, 2.0 * r_mm, 2.0 * r_mm]
+    return corners, size_mm
+
+
 def _resolve_corners_norm(
     detection: IntermediateDetection,
     *,
@@ -81,7 +121,9 @@ def _resolve_corners_norm(
     """Return (corners_norm_1000, source_label) using cached or projected corners.
 
     Mutates ``detection`` to backfill ``bbox_3d_corners_cam_xyz_mm`` and
-    ``bbox_3d_size_mm`` when they can be derived from ``box_3d_cam_xyz_size_rpy_mm_deg``.
+    ``bbox_3d_size_mm`` when they can be derived from ``box_3d_cam_xyz_size_rpy_mm_deg``
+    or from the sphere parameterisation (object_center_2d_norm_1000, object_radius,
+    object_distance).
     """
     derived_from_box_3d = False
     if (
@@ -98,6 +140,25 @@ def _resolve_corners_norm(
                 detection.bbox_3d_size_mm = derived_size_mm
             derived_from_box_3d = True
 
+    if (
+        detection.bbox_3d_corners_cam_xyz_mm is None
+        and detection.object_center_2d_norm_1000 is not None
+        and detection.object_radius is not None
+        and detection.object_distance is not None
+    ):
+        result = _sphere_to_cube_corners_cam_xyz_mm(
+            center_2d_norm_1000=detection.object_center_2d_norm_1000,
+            object_radius_m=detection.object_radius,
+            object_distance_m=detection.object_distance,
+            intrinsics=intrinsics,
+            width=width,
+            height=height,
+        )
+        if result is not None:
+            detection.bbox_3d_corners_cam_xyz_mm = result[0]
+            if detection.bbox_3d_size_mm is None:
+                detection.bbox_3d_size_mm = result[1]
+
     corners_norm_1000 = detection.bbox_3d_corners_norm_1000
     if corners_norm_1000 is not None:
         return corners_norm_1000, "provided_norm_1000"
@@ -111,7 +172,12 @@ def _resolve_corners_norm(
     )
     if projected is None:
         return None, None
-    source = "projected_from_box_3d_rpy_mm_deg" if derived_from_box_3d else "projected_from_cam_xyz_mm"
+    if derived_from_box_3d:
+        source = "projected_from_box_3d_rpy_mm_deg"
+    elif detection.object_center_2d_norm_1000 is not None:
+        source = "projected_from_sphere_cube"
+    else:
+        source = "projected_from_cam_xyz_mm"
     return projected, source
 
 

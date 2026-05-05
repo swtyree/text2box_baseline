@@ -28,6 +28,9 @@ class IntermediateDetection:
     bbox_3d_corners_cam_xyz_mm: list[list[float]] | None = None
     box_3d_cam_xyz_size_rpy_mm_deg: list[float] | None = None
     confidence: float | None = None
+    object_center_2d_norm_1000: list[float] | None = None
+    object_radius: float | None = None
+    object_distance: float | None = None
 
 
 @dataclass(slots=True)

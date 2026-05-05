@@ -9,10 +9,11 @@ def build_prompt(request: ModelRequest) -> str:
     fx = request.intrinsics[0]
     height = request.height
     pixel_span_example = max(1, int(0.2 * height))
-    z_example = int(fx * 120 / pixel_span_example)
+    radius_example_m = 0.06
+    distance_example_m = round(fx * (2 * radius_example_m) / pixel_span_example, 1)
     return dedent(
         f"""
-        Find the object described by the query in the image and estimate its 2D and 3D bounding box.
+        Find the object described by the query in the image and estimate its 2D bounding box and 3D location and size.
 
         Query: {request.query}
         Image: {request.width}x{height} pixels
@@ -24,7 +25,9 @@ def build_prompt(request: ModelRequest) -> str:
             {{
               "object_name": "string",
               "bbox_2d_norm_1000": [ymin, xmin, ymax, xmax],
-              "box_3d": [x_center_mm, y_center_mm, z_center_mm, x_size_mm, y_size_mm, z_size_mm, roll_deg, pitch_deg, yaw_deg],
+              "object_center_2d_norm_1000": [y, x],
+              "object_radius": 0.0,
+              "object_distance": 0.0,
               "confidence": 0.0
             }}
           ]
@@ -33,13 +36,17 @@ def build_prompt(request: ModelRequest) -> str:
         Rules:
         1. Return at most one detection for the queried object.
         2. bbox_2d_norm_1000: [ymin, xmin, ymax, xmax] each in 0..1000 (0=top-left, 1000=bottom-right). Include occluded extent.
-        3. box_3d: camera frame is x-right, y-down, z-forward. z_center_mm must be positive. All sizes in mm and strictly positive.
-           For z_center, use the pinhole depth formula: z ≈ fx × real_size_mm / pixel_span.
-           - Estimate the object's real-world size from its name and appearance (e.g. a soda can is ~120 mm tall, ~65 mm diameter; a mug is ~95 mm tall, ~80 mm diameter; a cereal box is ~300 mm tall).
-           - pixel_span = (bbox height in norm units) / 1000 × image_height_px, or use width similarly.
+        3. object_center_2d_norm_1000: [y, x] in 0..1000 — the 2D projection of the 3D bounding sphere center.
+           Include the full occluded extent when estimating the center (not just the visible portion).
+        4. object_radius: radius of the 3D bounding sphere centered on the object center, in meters.
+           Estimate from the object's real-world size (e.g. a soda can ≈ 0.065 m; a mug ≈ 0.055 m; a cereal box ≈ 0.15 m).
+        5. object_distance: distance from the camera optical center to the 3D object center, in meters (must be positive).
+           Use the pinhole depth formula: distance ≈ fx × (2 × object_radius) / pixel_span,
+           where pixel_span is the object's apparent diameter in pixels.
            - fx = {fx:.1f} (from the intrinsics above).
-           - Example: object spans 200 norm units tall on a {height}px image → pixel_span = 0.2 × {height} = {pixel_span_example} px; if real height ≈ 120 mm → z ≈ {fx:.0f} × 120 / {pixel_span_example} ≈ {z_example} mm.
-           - x_center and y_center follow from: x_center = (u_px − cx) × z / fx, y_center = (v_px − cy) × z / fy, where (u_px, v_px) is the 2D bbox center in pixels.
-        4. If the object is not visible, return {{"detections": []}}.
+           - pixel_span = (apparent object diameter in norm units) / 1000 × image_height_px (or width, whichever fits better).
+           - Example: object spans 200 norm units on a {height}px image → pixel_span = {pixel_span_example} px;
+             if radius ≈ {radius_example_m} m → distance ≈ {fx:.0f} × {2 * radius_example_m} / {pixel_span_example} ≈ {distance_example_m} m.
+        6. If the object is not visible, return {{"detections": []}}.
         """
     ).strip()
